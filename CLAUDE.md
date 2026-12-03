@@ -78,3 +78,10 @@ PDB) stays in `Data/SKSE/Plugins`, because SKSE loads DLLs only from there.
   `SKSE/Plugins/AbyssusLib/<mod>/` in the package.
 - When a file of an older version of the mod is in a different place, copy it
   one time with `abyssus::AdoptOldFile(old, new)`.
+
+## 6. Work in the branch Testing
+
+Always work in the branch `Testing` of the repository: commit there, push
+there and start builds from there. If the branch is not there, make it from
+the default branch. Do not commit or push to `main` or to a different branch
+unless the user asks for it. The user merges `Testing` into `main`.
