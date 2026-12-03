@@ -64,3 +64,17 @@ AbyssusLib, each with its name as a link to its repository.
 - When you make a new mod that depends on AbyssusLib, add its line to that
   list in AbyssusLib, and add the section to the README of the new mod.
 - Do not change the list in a mod by hand; change it in AbyssusLib.
+
+## 5. One folder for the files of a mod
+
+A mod that depends on AbyssusLib keeps all its files (log, INI, data, cache)
+in its own folder `Data/SKSE/Plugins/AbyssusLib/<mod>/`. Only the DLL (and its
+PDB) stays in `Data/SKSE/Plugins`, because SKSE loads DLLs only from there.
+
+- Get the folder only with `abyssus::ModFolder("<mod>")` of the header. Do not
+  write the path in the code of the mod. `<mod>` is the name of the mod
+  without spaces, the same as its DLL name.
+- A file that a mod puts into its package (for example its INI) goes to
+  `SKSE/Plugins/AbyssusLib/<mod>/` in the package.
+- When a file of an older version of the mod is in a different place, copy it
+  one time with `abyssus::AdoptOldFile(old, new)`.
