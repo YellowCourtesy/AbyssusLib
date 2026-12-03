@@ -1,9 +1,9 @@
 #pragma once
 
-// From AbyssusLib 2.1.0
+// From AbyssusLib 2.2.0
 // The line above tells which AbyssusLib version this copy comes from. Do not
 // change this copy: the build check of each plugin compares it with the file
-// of that version (tag v2.1.0) in the AbyssusLib repository.
+// of that version (tag v2.2.0) in the AbyssusLib repository.
 
 // AbyssusLib API for other SKSE plugins. Copy this one header into your plugin.
 // It links nothing: it finds AbyssusLib.dll at runtime. If AbyssusLib is not

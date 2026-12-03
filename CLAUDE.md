@@ -25,9 +25,14 @@ mod with its own DLL and its own build.
 - A different mod has only a copy of `include/Abyssus/API.h` (in
   `src/Abyssus/API.h`). The header finds `AbyssusLib.dll` when the game runs;
   nothing is linked.
-- Do not change that copy. Its first line, `// From AbyssusLib x.y.z`, tells
+- Do not change that copy by hand. Its line `// From AbyssusLib x.y.z` tells
   its version; the build of the mod compares it with that version of
-  AbyssusLib.
+  AbyssusLib. The sync workflow (rule 3) replaces the copy with the file of
+  the newest release tag of AbyssusLib.
+- A mod uses the same CommonLibSSE-NG version (`lib/commonlibsse-ng`) and the
+  same vcpkg baseline as the newest release of AbyssusLib. The sync workflow
+  sets them. To change the CommonLibSSE-NG version, change it in AbyssusLib
+  first and release a new version.
 - Never add AbyssusLib (its source, its DLL or its repository) to the build,
   the package or the repository of a different mod: no submodule, no
   FetchContent, no package dependency.
@@ -38,7 +43,24 @@ The `CLAUDE.md` of AbyssusLib is the source of these rules. They go to each
 repository that depends on AbyssusLib automatically.
 
 - A repository that depends on AbyssusLib has a copy of this file as
-  `CLAUDE.md` and the workflow `.github/workflows/sync-rules.yml`, which copies
-  the file from AbyssusLib each day. That workflow does not build.
+  `CLAUDE.md` and the workflow `.github/workflows/sync-rules.yml`. Each day
+  that workflow runs `tools/sync-dependent.sh` of AbyssusLib, which copies
+  this file, the header, the CommonLibSSE-NG version, the vcpkg baseline and
+  the "My Other Mods" list (rule 4) into the repository. That workflow does
+  not build.
 - When you make a new repository that depends on AbyssusLib, or add the
   AbyssusLib header to a repository, add both files to it.
+
+## 4. My Other Mods
+
+The README of each mod that depends on AbyssusLib has the section
+`## My Other Mods`. It lists AbyssusLib and all other mods that depend on
+AbyssusLib, each with its name as a link to its repository.
+
+- The source of the list is the section "Mods that use AbyssusLib" of the
+  README of AbyssusLib, between the lines `<!-- abyssus-mods:start -->` and
+  `<!-- abyssus-mods:end -->`. The sync workflow copies it into each mod,
+  between the same two lines.
+- When you make a new mod that depends on AbyssusLib, add its line to that
+  list in AbyssusLib, and add the section to the README of the new mod.
+- Do not change the list in a mod by hand; change it in AbyssusLib.
