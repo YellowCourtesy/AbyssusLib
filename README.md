@@ -95,6 +95,7 @@ before `AbyssusLib.dll` is loaded and also when AbyssusLib is not installed, so 
 mod can use it for its log at the start. With Mod Organizer 2, new files in the
 Data folder go to the overwrite folder. `abyssus::AdoptOldFile(old, new)` copies a
 file of an older mod version (for example its INI) into the folder one time.
+Rule 5 of `CLAUDE.md` makes this folder a rule for all mods that use AbyssusLib.
 
 ## Use from another plugin
 
