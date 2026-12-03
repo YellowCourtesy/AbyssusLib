@@ -1,6 +1,6 @@
 # AbyssusLib
 
-An SKSE plugin with shared services for other SKSE plugins. Version 2.0.0.
+An SKSE plugin with shared services for other SKSE plugins. Version 2.2.0.
 License: GPL-3.0. Requires SKSE64 and Address Library for SKSE Plugins.
 
 **Game versions:** built with CommonLibSSE-NG for SE, AE and VR in one DLL.
@@ -102,9 +102,9 @@ Copy `include/Abyssus/API.h` into your plugin (it needs CommonLibSSE-NG). Nothin
 to link: the header finds `AbyssusLib.dll` at runtime. AbyssusLib is never a part
 of the build of a different mod: the header is the only file that a plugin has.
 
-The first line of the header is `// From AbyssusLib x.y.z`. Do not change the
-copy. The build of a plugin can compare it with the file of that version (tag
-`vx.y.z`) in this repository: see `.github/workflows/build.yml` of SkyGPS or
+The header has the line `// From AbyssusLib x.y.z`. Do not change the copy.
+The build of a plugin compares it with the file of that version (tag `vx.y.z`)
+in this repository: see `.github/workflows/build.yml` of SkyGPS or
 SkyrimDiagnostics. When the version of AbyssusLib changes, change that line,
 and make the tag `vx.y.z` when the version is released.
 
@@ -136,6 +136,35 @@ the installed AbyssusLib has windows.
 Code without CommonLibSSE can use the header too: include `windows.h` before it.
 
 If AbyssusLib is not installed, the calls do nothing; use a fallback.
+
+## Automatic sync
+
+Each mod that uses AbyssusLib has the workflow `.github/workflows/sync-rules.yml`.
+One time each day (or by hand) it runs `tools/sync-dependent.sh` of this
+repository in the mod, and pushes the changes. It does not build. It brings:
+
+- From the main branch: `CLAUDE.md`, and the "My Other Mods" section of the
+  README (the list below, without the mod itself).
+- From the newest release tag `vx.y.z` (never an older version than the copy
+  of the mod): `src/Abyssus/API.h`, the CommonLibSSE-NG version
+  (`lib/commonlibsse-ng`), and the vcpkg baseline and the shared dependencies
+  of `tools/shared-vcpkg.json` in `vcpkg.json`.
+
+Thus a release of AbyssusLib (a new tag) goes to all mods in one day. The
+workflow cannot change files in `.github/workflows` of a mod (a GitHub limit):
+change those by hand.
+
+## Mods that use AbyssusLib
+
+When you make a new mod that uses AbyssusLib, add a line here. The sync puts
+this list into the "My Other Mods" section of the README of each of these
+mods.
+
+<!-- abyssus-mods:start -->
+- [SkyGPS](https://github.com/YellowCourtesy/SkyGPS): set a custom map marker, push the Auto-Move key, and the player travels to the marker on roads.
+- [SkyrimDiagnostics](https://github.com/YellowCourtesy/Sky-Diagnostics): performance and crash diagnostics for Skyrim.
+- [Transformation Compatibility](https://github.com/YellowCourtesy/skyrim-transformation-compatibility): no transformation (vampirism, lycanthropy, lichdom and others) removes another one; real cures still work.
+<!-- abyssus-mods:end -->
 
 ## Build
 
