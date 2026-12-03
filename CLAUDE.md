@@ -74,8 +74,29 @@ PDB) stays in `Data/SKSE/Plugins`, because SKSE loads DLLs only from there.
 - Get the folder only with `abyssus::ModFolder("<mod>")` of the header. Do not
   write the path in the code of the mod. `<mod>` is the name of the mod
   without spaces, the same as its DLL name.
-- A file that a mod puts into its package (for example its INI) goes to
-  `SKSE/Plugins/AbyssusLib/<mod>/` in the package.
+- The package of a mod has only the DLL (and its PDB) in `SKSE/Plugins`.
+  Do not put an INI, a data file or a different file of the mod into the
+  package, and do not stage it from a `dist` folder. The mod makes these
+  files itself in its folder when the game runs. With Mod Organizer 2 they
+  then go to the overwrite folder, next to the log, where the player looks
+  for them.
+- Make each INI (settings, test scenarios, other default text) as
+  AbyssusLib does it:
+  1. Keep the default text as a file at the top level of the repository.
+     Its line 2 is `; Config version: @VERSION@`.
+  2. The CMake build puts the bytes of the file into the DLL
+     (`file(READ ... HEX)`, then `generated/<name>.inc`), with
+     `CMAKE_CONFIGURE_DEPENDS` on the file, and gives the version of the
+     project to the code as a define.
+  3. Copy `src/IniUpdate.h` and `src/IniUpdate.cpp` from AbyssusLib into the
+     mod.
+  4. When the mod loads its settings: if the file is not in the folder,
+     write `iniupdate::WithVersion(default, version)`. If the file has a
+     different version, add the new settings in place with
+     `iniupdate::Update` and write it; the values of the player stay. Then
+     read the file.
+- Before you tell the user that a mod is complete, make sure that each file
+  that the mod reads is made in its folder on the first launch.
 - When a file of an older version of the mod is in a different place, copy it
   one time with `abyssus::AdoptOldFile(old, new)`.
 
