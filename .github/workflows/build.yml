@@ -103,7 +103,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          if (Test-Path commonlib-bundle/lib/CommonLibSSE.lib) {
+          if ((Test-Path commonlib-bundle/lib/CommonLibSSE.lib) -and (Test-Path commonlib-bundle/lib/commonlib-shared.lib)) {
             Write-Host "CommonLibSSE: the cached build of an earlier run is used."
             cmake --preset release "-DCOMMONLIB_PREBUILT_DIR=$((Resolve-Path commonlib-bundle).Path -replace '\\','/')"
           } else {
@@ -123,11 +123,17 @@ jobs:
         run: |
           $lib = Get-ChildItem build -Recurse -Filter CommonLibSSE.lib -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch "\.prebuilt" } | Select-Object -First 1
           if (-not $lib) { Write-Host "CommonLibSSE was not built from source (a prebuilt was used): nothing to keep."; exit 0 }
+          # CommonLibSSE 17 and later: REX is in commonlib-shared, a second library with its own headers.
+          $shared = Get-ChildItem build -Recurse -Filter commonlib-shared.lib -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch "\.prebuilt" } | Select-Object -First 1
+          $rex = Get-ChildItem build -Recurse -Directory -Filter _commonlib_shared_include -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $shared -or -not $rex) { Write-Warning "commonlib-shared.lib or its REX headers were not found: nothing is kept."; exit 0 }
           $stage = "commonlib-bundle"
           New-Item -ItemType Directory -Force -Path "$stage/lib","$stage/extern/openvr" | Out-Null
           Copy-Item $lib.FullName "$stage/lib/"
+          Copy-Item $shared.FullName "$stage/lib/"
           Copy-Item lib/commonlibsse-ng/extern/openvr/lib/win64/openvr_api.lib "$stage/lib/"
           Copy-Item -Recurse lib/commonlibsse-ng/include "$stage/include"
+          Copy-Item -Recurse "$($rex.FullName)/REX" "$stage/include/REX"
           Copy-Item -Recurse lib/commonlibsse-ng/extern/openvr/headers "$stage/extern/openvr/headers"
           $cl = (Get-Item (Get-Command cl.exe -ErrorAction Stop).Source).VersionInfo.FileVersion
           $cl | Out-File "$stage/TOOLSET_VERSION.txt" -Encoding ascii -NoNewline
