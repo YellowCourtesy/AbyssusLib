@@ -2,8 +2,8 @@
 # when started by hand. This workflow does not build (rule 1).
 #
 # When CommonLibSSE-NG has a release tag vX.Y.Z that is newer than the commit
-# of lib/commonlibsse-ng, it opens a pull request on the branch
-# commonlib/vX.Y.Z that:
+# of lib/commonlibsse-ng in the branch Testing (rule 6), it opens a pull
+# request from the branch commonlib/vX.Y.Z into Testing that:
 #   - moves lib/commonlibsse-ng to that tag,
 #   - increases the version of AbyssusLib: a new CommonLibSSE-NG major version
 #     gives a new AbyssusLib minor version (2.2.0 -> 2.3.0), other changes a
@@ -11,7 +11,8 @@
 # If the branch exists, it does nothing.
 #
 # After the pull request: start "Build" on its branch by hand, fix the code
-# if the build fails, merge, then start "Release" on main.
+# if the build fails, merge it into Testing. The user merges Testing into
+# main, then starts "Release" on main.
 #
 # The pull request needs the repository setting "Allow GitHub Actions to
 # create and approve pull requests" (Settings > Actions > General).
@@ -29,8 +30,12 @@ permissions:
 jobs:
   watch:
     runs-on: ubuntu-latest
+    env:
+      BASE: Testing
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: Testing
 
       - name: Compare with the newest CommonLibSSE-NG release
         id: compare
@@ -89,11 +94,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "AbyssusLib $new: CommonLibSSE-NG $NEWEST"
           git push -u origin "$branch"
-          gh pr create --base main --head "$branch" \
+          gh pr create --base "$BASE" --head "$branch" \
             --title "AbyssusLib $new: CommonLibSSE-NG $NEWEST" \
             --body "CommonLibSSE-NG $NEWEST is out (was $CURRENT). This moves lib/commonlibsse-ng to $SHA and makes AbyssusLib $new.
 
           Next steps (by hand):
           1. Start \"Build\" on the branch $branch. If it fails, fix the code on this branch.
-          2. Merge.
+          2. Merge into Testing, then merge Testing into main.
           3. Start \"Release\" on main. The mods get the new header and CommonLibSSE-NG version from that release."
