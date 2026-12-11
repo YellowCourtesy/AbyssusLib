@@ -1,0 +1,116 @@
+# Release of AbyssusLib. Only by hand (Actions tab, "Run workflow", on main):
+# it builds AbyssusLib, so it starts only when the user asks (rule 1).
+#
+#   1. Reads the version from CMakeLists.txt. The line "// From AbyssusLib
+#      x.y.z" of include/Abyssus/API.h must have the same version, and the
+#      tag vx.y.z must not exist.
+#   2. Builds AbyssusLib with build-mod.yml.
+#   3. Makes the tag vx.y.z and a GitHub release with these files:
+#      AbyssusLib-x.y.z.zip (the mod) and, when this build has it,
+#      commonlib-bundle-<CommonLib commit>-<cl.exe version>.zip (the
+#      CommonLibSSE-NG bundle that the builds of the mods download).
+#   4. Starts "Sync from AbyssusLib" (sync-rules.yml) in each mod of the list
+#      in README.md. This needs the secret ABYSSUS_SYNC_TOKEN: a fine-grained
+#      token with "Actions: Read and write" on those repositories. Without it,
+#      the mods get the release at their next daily sync.
+name: Release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read and check the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Start the release on main."; exit 1
+          fi
+          v="$(sed -nE 's/^project\(AbyssusLib VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
+          h="$(sed -nE 's#^// From AbyssusLib ([0-9]+\.[0-9]+\.[0-9]+).*#\1#p' include/Abyssus/API.h | head -n 1)"
+          if [ -z "$v" ]; then echo "::error::No version in CMakeLists.txt."; exit 1; fi
+          if [ "$v" != "$h" ]; then
+            echo "::error::CMakeLists.txt has $v, include/Abyssus/API.h has '$h'. Make them the same."; exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "::error::Tag v$v exists. Increase the version in CMakeLists.txt and include/Abyssus/API.h."; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Release AbyssusLib $v."
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build-mod.yml
+    with:
+      target: AbyssusLib
+      artifact-name: AbyssusLib
+      pdb: build/AbyssusLib.pdb
+      check-header: false
+      keep-commonlib-bundle: true
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      BUNDLE_KEY: ${{ needs.build.outputs.commonlib-key }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download the build
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Make the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=()
+          (cd artifacts/AbyssusLib && zip -qr "$GITHUB_WORKSPACE/AbyssusLib-$VERSION.zip" .)
+          files+=("AbyssusLib-$VERSION.zip")
+          if [ -d artifacts/AbyssusLib-pdb ]; then
+            (cd artifacts/AbyssusLib-pdb && zip -qr "$GITHUB_WORKSPACE/AbyssusLib-$VERSION-pdb.zip" .)
+            files+=("AbyssusLib-$VERSION-pdb.zip")
+          fi
+          if [ -d artifacts/commonlib-bundle ] && [ -n "$BUNDLE_KEY" ]; then
+            (cd artifacts/commonlib-bundle && zip -qr "$GITHUB_WORKSPACE/$BUNDLE_KEY.zip" .)
+            files+=("$BUNDLE_KEY.zip")
+          else
+            echo "No CommonLibSSE bundle in this build (the official prebuilt was used): the mods use it too."
+          fi
+          pin="$(git ls-tree HEAD lib/commonlibsse-ng | awk '{print $3}')"
+          gh release create "v$VERSION" "${files[@]}" \
+            --target "$GITHUB_SHA" \
+            --title "AbyssusLib $VERSION" \
+            --notes "AbyssusLib $VERSION. CommonLibSSE-NG commit: $pin."
+
+      - name: Start the sync of each mod
+        env:
+          GH_TOKEN: ${{ secrets.ABYSSUS_SYNC_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::No secret ABYSSUS_SYNC_TOKEN: the mods get v$VERSION at their next daily sync."
+            exit 0
+          fi
+          repos="$(awk '/<!-- abyssus-mods:end -->/{f=0} f{print} /<!-- abyssus-mods:start -->/{f=1}' README.md \
+            | grep -oE 'github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' | sed 's#github.com/##' | sort -u)"
+          failed=0
+          for r in $repos; do
+            if gh workflow run sync-rules.yml --repo "$r" --ref main; then
+              echo "Sync started: $r"
+            else
+              echo "::warning::The sync of $r did not start."; failed=1
+            fi
+          done
+          exit 0

@@ -1,0 +1,99 @@
+# Watches CommonLibSSE-NG (alandtse/CommonLibSSE-NG). One time each day and
+# when started by hand. This workflow does not build (rule 1).
+#
+# When CommonLibSSE-NG has a release tag vX.Y.Z that is newer than the commit
+# of lib/commonlibsse-ng, it opens a pull request on the branch
+# commonlib/vX.Y.Z that:
+#   - moves lib/commonlibsse-ng to that tag,
+#   - increases the version of AbyssusLib: a new CommonLibSSE-NG major version
+#     gives a new AbyssusLib minor version (2.2.0 -> 2.3.0), other changes a
+#     new patch version (2.2.0 -> 2.2.1).
+# If the branch exists, it does nothing.
+#
+# After the pull request: start "Build" on its branch by hand, fix the code
+# if the build fails, merge, then start "Release" on main.
+#
+# The pull request needs the repository setting "Allow GitHub Actions to
+# create and approve pull requests" (Settings > Actions > General).
+name: Watch CommonLibSSE-NG
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare with the newest CommonLibSSE-NG release
+        id: compare
+        run: |
+          url="$(git config -f .gitmodules submodule.lib/commonlibsse-ng.url)"
+          pin="$(git ls-tree HEAD lib/commonlibsse-ng | awk '{print $3}')"
+          # Tag name and the commit that it points to (^{} = an annotated tag's commit).
+          git ls-remote --tags "$url" 'v*' \
+            | sed -nE 's#^([0-9a-f]+)\trefs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)(\^\{\})?$#\2 \1#p' \
+            | sort -k1,1V -s | awk '{c[$1]=$2} END {for (t in c) print t, c[t]}' | sort -k1,1V > "$RUNNER_TEMP/tags"
+          read -r newest newest_sha < <(tail -n 1 "$RUNNER_TEMP/tags")
+          current="$(awk -v p="$pin" '$2==p {print $1}' "$RUNNER_TEMP/tags" | tail -n 1)"
+          echo "Pin: $pin (${current:-no release tag}). Newest: $newest ($newest_sha)."
+          if [ -z "$newest" ] || [ "$newest_sha" = "$pin" ]; then
+            echo "CommonLibSSE-NG is up to date."; exit 0
+          fi
+          if [ -z "$current" ]; then
+            echo "::warning::lib/commonlibsse-ng is not at a release tag. No pull request: move it by hand."; exit 0
+          fi
+          if [ "$(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -n 1)" != "$newest" ]; then
+            echo "The pin is newer than $newest."; exit 0
+          fi
+          if git ls-remote --exit-code --heads origin "commonlib/$newest" >/dev/null; then
+            echo "Branch commonlib/$newest exists: the pull request is already open or was closed by hand."; exit 0
+          fi
+          {
+            echo "update=true"
+            echo "current=$current"
+            echo "newest=$newest"
+            echo "sha=$newest_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open the pull request
+        if: steps.compare.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.compare.outputs.current }}
+          NEWEST: ${{ steps.compare.outputs.newest }}
+          SHA: ${{ steps.compare.outputs.sha }}
+        run: |
+          old="$(sed -nE 's/^project\(AbyssusLib VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
+          IFS=. read -r ma mi pa <<< "$old"
+          if [ "$(echo "${CURRENT#v}" | cut -d. -f1)" != "$(echo "${NEWEST#v}" | cut -d. -f1)" ]; then
+            new="$ma.$((mi + 1)).0"
+          else
+            new="$ma.$mi.$((pa + 1))"
+          fi
+          branch="commonlib/$NEWEST"
+          git switch -c "$branch"
+          git update-index --cacheinfo "160000,$SHA,lib/commonlibsse-ng"
+          sed -i -E "s/^(project\(AbyssusLib VERSION )$old/\1$new/" CMakeLists.txt
+          sed -i -E "s#^// From AbyssusLib $old#// From AbyssusLib $new#; s#\(tag v$old\)#(tag v$new)#" include/Abyssus/API.h
+          sed -i -E "s/Version $old\./Version $new./" README.md
+          git add CMakeLists.txt include/Abyssus/API.h README.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "AbyssusLib $new: CommonLibSSE-NG $NEWEST"
+          git push -u origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "AbyssusLib $new: CommonLibSSE-NG $NEWEST" \
+            --body "CommonLibSSE-NG $NEWEST is out (was $CURRENT). This moves lib/commonlibsse-ng to $SHA and makes AbyssusLib $new.
+
+          Next steps (by hand):
+          1. Start \"Build\" on the branch $branch. If it fails, fix the code on this branch.
+          2. Merge.
+          3. Start \"Release\" on main. The mods get the new header and CommonLibSSE-NG version from that release."
