@@ -86,7 +86,6 @@ jobs:
     outputs:
       commonlib-key: ${{ steps.clib.outputs.key }}
     env:
-      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       GH_TOKEN: ${{ github.token }}
 
@@ -114,16 +113,11 @@ jobs:
           if ($a -ne $b) { Write-Error "$copy is not the same as AbyssusLib v$v. Do not change the copy; the sync replaces it."; exit 1 }
           Write-Host "$copy is the file of AbyssusLib v$v."
 
-      # Partial clone (no file contents until needed): much less to download
-      # than a full clone. vcpkg reads the old port versions it needs on demand.
-      - name: Set up vcpkg
+      # vcpkg: the copy of Visual Studio. "Set up MSVC" sets VCPKG_ROOT to it
+      # (vcvars of Visual Studio), so a separate clone of vcpkg is not used.
+      - name: Make the vcpkg binary cache folder
         shell: pwsh
-        run: |
-          $b = (Get-Content vcpkg.json | ConvertFrom-Json).'builtin-baseline'
-          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git "$env:VCPKG_ROOT"
-          git -C "$env:VCPKG_ROOT" -c advice.detachedHead=false checkout $b
-          & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
-          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}/vcpkg-cache" | Out-Null
+        run: New-Item -ItemType Directory -Force -Path "${{ github.workspace }}/vcpkg-cache" | Out-Null
 
       - name: Restore vcpkg binary cache
         uses: actions/cache@v6
@@ -210,6 +204,9 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
+          if (-not $env:VCPKG_ROOT -or -not (Test-Path "$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake")) {
+            Write-Error "VCPKG_ROOT ('$env:VCPKG_ROOT') has no vcpkg. Set up MSVC did not set it."; exit 1 }
+          Write-Host "vcpkg: $env:VCPKG_ROOT"
           if ((Test-Path commonlib-bundle/lib/CommonLibSSE.lib) -and (Test-Path commonlib-bundle/lib/commonlib-shared.lib)) {
             Write-Host "CommonLibSSE: the bundle is used."
             cmake --preset ${{ inputs.preset }} "-DCOMMONLIB_PREBUILT_DIR=$((Resolve-Path commonlib-bundle).Path -replace '\\','/')"
