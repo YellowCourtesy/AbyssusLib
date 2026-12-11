@@ -84,11 +84,22 @@ AbyssusLib, each with its name as a link to its repository.
   9. `## Files of the mod` (rule 5)
   10. `## Test mode` (rule 10)
   11. `## Known problems`
-  12. `## Plan`: phases and planned features.
+  12. `## Plan`: first `### Planned` (planned features and phases), then
+      `### Unplanned` (ideas that are not planned yet).
   13. `## Build`
   14. `## License`
   15. `## My Other Mods` (in AbyssusLib: `## Mods that use AbyssusLib`).
       Always the last section.
+- Keep the README up to date in each push. It always shows the current state
+  of the mod. A commit that changes what the mod does, its settings, its
+  files or the state of a feature also changes the README.
+- Planned features are only in `## Plan` of the README. Do not put them in a
+  different file (for example `PLAN.md`).
+- When the user asks what is left to do, tell the items of `### Planned` and
+  `### Unplanned`.
+- When a planned or unplanned feature is complete or discarded, remove it
+  from `## Plan`. A complete feature goes into `## Status` and
+  `## How it works`.
 
 ## 5. One folder for the files of a mod
 
@@ -147,7 +158,7 @@ to get data that you can read.
 
 Look in this order:
 
-1. The repository: source, INI files, test scenarios, `PLAN.md` and logs in
+1. The repository: source, INI files, test scenarios, the README and logs in
    earlier commits.
 2. The project files: the master files (`Skyrim.esm`, `Update.esm`,
    `Dawnguard.esm`, `HearthFires.esm`, `Dragonborn.esm`) and `SkyrimSE.exe`.
@@ -185,8 +196,8 @@ Look in this order:
   and no test shows it.
 - A task is complete when: the code is pushed, the version is higher
   (rule 6), the default INI text has each new setting with a comment, each
-  file is made on the first launch (rule 5), and the Status of the README
-  shows the true state.
+  file is made on the first launch (rule 5), and the README shows the
+  current state of the mod (rule 4).
 
 ## 10. Test mode
 
