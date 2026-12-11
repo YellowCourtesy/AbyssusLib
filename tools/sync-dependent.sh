@@ -7,7 +7,7 @@
 # changes (git add); the workflow commits and pushes them.
 #
 # From the main branch of AbyssusLib:
-#   - CLAUDE.md (the rules).
+#   - CLAUDE.md (the rules). The local rules of the mod stay.
 #   - The "My Other Mods" section of README.md: the list between the markers
 #     <!-- abyssus-mods:start --> and <!-- abyssus-mods:end --> in the README
 #     of AbyssusLib, without the line of this mod itself.
@@ -31,8 +31,18 @@ self="${GITHUB_REPOSITORY:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# 1. Rules.
+# 1. Rules. The rules of this repository only, between the lines
+# <!-- local-rules:start --> and <!-- local-rules:end --> of its CLAUDE.md,
+# stay at the end of the new file.
+lstart='<!-- local-rules:start -->'
+lend='<!-- local-rules:end -->'
+if [ -f CLAUDE.md ] && grep -qxF "$lstart" CLAUDE.md && grep -qxF "$lend" CLAUDE.md; then
+	awk -v s="$lstart" -v e="$lend" '$0==s{f=1} f{print} $0==e{f=0}' CLAUDE.md > "$work/local-rules.md"
+fi
 curl -fsSL "$raw_url/main/CLAUDE.md" -o CLAUDE.md
+if [ -s "$work/local-rules.md" ]; then
+	{ echo; cat "$work/local-rules.md"; } >> CLAUDE.md
+fi
 git add CLAUDE.md
 
 # 2. My Other Mods.
