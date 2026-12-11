@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(AbyssusLib VERSION 2.2.0 LANGUAGES CXX)
+project(AbyssusLib VERSION 2.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
