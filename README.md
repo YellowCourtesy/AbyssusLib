@@ -4,7 +4,7 @@ An SKSE plugin with shared services for other SKSE plugins.
 
 ## Status
 
-Version 2.2.0.
+Version 2.3.0.
 
 **Game versions:** built with CommonLibSSE-NG for SE, AE and VR in one DLL.
 Tested only on AE 1.7.x. Other versions are not tested.
