@@ -67,10 +67,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Download the build
+      # One download for each artifact, each into its own folder. (A download
+      # of all artifacts puts the files of a single artifact directly into
+      # the path, without the folder of its name.)
+      - name: Download the mod
         uses: actions/download-artifact@v7
         with:
-          path: artifacts
+          name: AbyssusLib
+          path: artifacts/AbyssusLib
+
+      - name: Download the debug symbols
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: AbyssusLib-pdb
+          path: artifacts/AbyssusLib-pdb
+
+      - name: Download the CommonLibSSE bundle
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: commonlib-bundle
+          path: artifacts/commonlib-bundle
 
       - name: Make the tag and the release
         env:
@@ -79,11 +97,11 @@ jobs:
           files=()
           (cd artifacts/AbyssusLib && zip -qr "$GITHUB_WORKSPACE/AbyssusLib-$VERSION.zip" .)
           files+=("AbyssusLib-$VERSION.zip")
-          if [ -d artifacts/AbyssusLib-pdb ]; then
+          if [ -n "$(ls -A artifacts/AbyssusLib-pdb 2>/dev/null)" ]; then
             (cd artifacts/AbyssusLib-pdb && zip -qr "$GITHUB_WORKSPACE/AbyssusLib-$VERSION-pdb.zip" .)
             files+=("AbyssusLib-$VERSION-pdb.zip")
           fi
-          if [ -d artifacts/commonlib-bundle ] && [ -n "$BUNDLE_KEY" ]; then
+          if [ -n "$(ls -A artifacts/commonlib-bundle 2>/dev/null)" ] && [ -n "$BUNDLE_KEY" ]; then
             (cd artifacts/commonlib-bundle && zip -qr "$GITHUB_WORKSPACE/$BUNDLE_KEY.zip" .)
             files+=("$BUNDLE_KEY.zip")
           else
