@@ -1,0 +1,319 @@
+# The one build of AbyssusLib and of each mod that uses AbyssusLib.
+#
+# A mod calls it from its own .github/workflows/build.yml (workflow_dispatch
+# only, rule 1 of CLAUDE.md):
+#
+#   jobs:
+#     build:
+#       uses: YellowCourtesy/AbyssusLib/.github/workflows/build-mod.yml@main
+#       with:
+#         target: SkyGPS
+#         artifact-name: SkyGPS
+#
+# This is CI only. It checks out and builds the repository of the caller.
+# No AbyssusLib source, DLL or repository goes into the build or the package
+# of a mod (rule 2). The only thing that it takes from AbyssusLib is the
+# CommonLibSSE-NG bundle of an AbyssusLib release: CommonLibSSE-NG compiled
+# one time, so that no mod compiles it again (about 15 min each).
+#
+# Where CommonLibSSE-NG comes from, first to last:
+#   1. The cache of this repository (same CommonLib commit and same cl.exe).
+#   2. The bundle of an AbyssusLib release (same CommonLib commit and cl.exe).
+#   3. The official prebuilt of CommonLibSSE-NG (the toolset of the prebuilt
+#      is selected when the build machine has it).
+#   4. A compile from source. The result goes into the cache of step 1.
+name: Build (shared)
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: CMake target to build. Empty builds all targets.
+        type: string
+        default: ""
+      preset:
+        description: CMake configure preset.
+        type: string
+        default: release
+      build-dir:
+        description: The binaryDir of the preset.
+        type: string
+        default: build
+      check-header:
+        description: Compare src/Abyssus/API.h with its AbyssusLib release tag.
+        type: boolean
+        default: true
+      post-build:
+        description: PowerShell run after the build (for example tests). Optional.
+        type: string
+        default: ""
+      stage:
+        description: PowerShell that fills package/. Empty copies <build-dir>/<target>.dll to package/SKSE/Plugins.
+        type: string
+        default: ""
+      artifact-name:
+        description: Name of the mod artifact.
+        type: string
+        required: true
+      artifact-path:
+        description: Folder uploaded as the mod artifact.
+        type: string
+        default: package/
+      artifact2-name:
+        description: Name of a second artifact. Optional.
+        type: string
+        default: ""
+      artifact2-path:
+        description: Folder of the second artifact.
+        type: string
+        default: ""
+      pdb:
+        description: Debug symbols uploaded as <artifact-name>-pdb. Empty uploads none.
+        type: string
+        default: ""
+      keep-commonlib-bundle:
+        description: Upload the CommonLibSSE-NG bundle as the artifact commonlib-bundle (release of AbyssusLib).
+        type: boolean
+        default: false
+    outputs:
+      commonlib-key:
+        description: commonlib-bundle-<CommonLib commit>-<cl.exe version>
+        value: ${{ jobs.build.outputs.commonlib-key }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      commonlib-key: ${{ steps.clib.outputs.key }}
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # src/Abyssus/API.h must be the same as the file of its AbyssusLib
+      # version (line "// From AbyssusLib x.y.z", tag vx.y.z). Only a compare.
+      - name: Check the AbyssusLib header copy
+        if: inputs.check-header
+        shell: pwsh
+        run: |
+          $copy = "src/Abyssus/API.h"
+          $line = Select-String -Path $copy -Pattern '^// From AbyssusLib (\d+\.\d+\.\d+)' | Select-Object -First 1
+          if (-not $line) { Write-Error "$copy has no line '// From AbyssusLib x.y.z'."; exit 1 }
+          $v = $line.Matches[0].Groups[1].Value
+          $url = "https://raw.githubusercontent.com/YellowCourtesy/AbyssusLib/v$v/include/Abyssus/API.h"
+          try { $remote = (Invoke-WebRequest -UseBasicParsing -Uri $url).Content } catch {
+            Write-Warning "AbyssusLib has no tag v$v yet: the header copy is not compared."; exit 0 }
+          $a = (Get-Content -Raw $copy) -replace "`r`n", "`n"
+          $b = $remote -replace "`r`n", "`n"
+          if ($a -ne $b) { Write-Error "$copy is not the same as AbyssusLib v$v. Do not change the copy; the sync replaces it."; exit 1 }
+          Write-Host "$copy is the file of AbyssusLib v$v."
+
+      # Partial clone (no file contents until needed): much less to download
+      # than a full clone. vcpkg reads the old port versions it needs on demand.
+      - name: Set up vcpkg
+        shell: pwsh
+        run: |
+          $b = (Get-Content vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git "$env:VCPKG_ROOT"
+          git -C "$env:VCPKG_ROOT" -c advice.detachedHead=false checkout $b
+          & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}/vcpkg-cache" | Out-Null
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ runner.os }}-
+
+      - name: Set up CMake and Ninja
+        uses: lukka/get-cmake@latest
+
+      # Build with the compiler of the CommonLibSSE-NG prebuilt when the build
+      # machine has it (TOOLSET_VERSION.txt of the prebuilt: cl 19.NN is
+      # toolset 14.NN). Otherwise the default compiler is used.
+      - name: Find the compiler of the CommonLibSSE prebuilt
+        id: toolset
+        shell: pwsh
+        run: |
+          git -C lib/commonlibsse-ng fetch --tags --depth=1 origin 2>$null
+          $tag = git -C lib/commonlibsse-ng describe --tags --exact-match 2>$null
+          if (-not $tag) { Write-Warning "lib/commonlibsse-ng is not at a release tag: no prebuilt, the default compiler is used."; exit 0 }
+          $url = "https://github.com/alandtse/CommonLibSSE-NG/releases/download/$tag/commonlibsse-ng-prebuilt-$tag-all-msvc-cmake.zip"
+          $zip = "$env:RUNNER_TEMP/commonlib-prebuilt.zip"
+          try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip } catch {
+            Write-Warning "The CommonLibSSE prebuilt of $tag could not be downloaded: the default compiler is used."; exit 0 }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          $entry = $archive.Entries | Where-Object { $_.FullName -match '(^|/)TOOLSET_VERSION\.txt$' } | Select-Object -First 1
+          if (-not $entry) { $archive.Dispose(); Write-Warning "The prebuilt of $tag has no TOOLSET_VERSION.txt: the default compiler is used."; exit 0 }
+          $reader = New-Object System.IO.StreamReader($entry.Open())
+          $version = $reader.ReadToEnd().Trim()
+          $reader.Close()
+          $archive.Dispose()
+          if ($version -notmatch '^19\.(\d+)') { Write-Warning "Unknown compiler version '$version' in the prebuilt: the default compiler is used."; exit 0 }
+          $toolset = "14.$($Matches[1])"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $installed = @(Get-ChildItem "$vs\VC\Tools\MSVC" -Directory | ForEach-Object Name)
+          if ($installed | Where-Object { $_ -like "$toolset.*" }) {
+            "toolset=$toolset" >> $env:GITHUB_OUTPUT
+            Write-Host "CommonLibSSE $tag prebuilt: compiler $version, toolset $toolset is used."
+          } else {
+            Write-Warning "CommonLibSSE $tag prebuilt needs toolset $toolset (compiler $version). The build machine has: $($installed -join ', '). The default compiler is used."
+          }
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: ${{ steps.toolset.outputs.toolset }}
+
+      - name: Find the CommonLibSSE bundle key
+        id: clib
+        shell: pwsh
+        run: |
+          $cl = (Get-Item (Get-Command cl.exe -ErrorAction Stop).Source).VersionInfo.FileVersion
+          $commit = git -C lib/commonlibsse-ng rev-parse HEAD
+          "key=commonlib-bundle-$commit-$cl" >> $env:GITHUB_OUTPUT
+          Write-Host "CommonLibSSE bundle key: commonlib-bundle-$commit-$cl"
+
+      - name: Restore CommonLibSSE bundle from the cache
+        id: clibcache
+        uses: actions/cache/restore@v6
+        with:
+          path: commonlib-bundle
+          key: ${{ steps.clib.outputs.key }}
+
+      # Not in the cache of this repository: look for the same bundle in the
+      # releases of AbyssusLib (public). Each AbyssusLib release has the bundle
+      # of its CommonLibSSE-NG version, compiled by its release build.
+      - name: Download CommonLibSSE bundle from an AbyssusLib release
+        id: clibdl
+        if: steps.clibcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $asset = "${{ steps.clib.outputs.key }}.zip"
+          $tag = gh api "repos/YellowCourtesy/AbyssusLib/releases?per_page=30" --jq ".[] | select(any(.assets[]; .name == `"$asset`")) | .tag_name" 2>$null | Select-Object -First 1
+          if (-not $tag) { Write-Host "No AbyssusLib release has $asset."; exit 0 }
+          gh release download $tag --repo YellowCourtesy/AbyssusLib --pattern $asset --dir "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE -ne 0) { Write-Warning "The download of $asset failed."; exit 0 }
+          Expand-Archive -Path "$env:RUNNER_TEMP/$asset" -DestinationPath commonlib-bundle -Force
+          "ready=true" >> $env:GITHUB_OUTPUT
+          Write-Host "CommonLibSSE bundle of AbyssusLib $tag is used."
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          if ((Test-Path commonlib-bundle/lib/CommonLibSSE.lib) -and (Test-Path commonlib-bundle/lib/commonlib-shared.lib)) {
+            Write-Host "CommonLibSSE: the bundle is used."
+            cmake --preset ${{ inputs.preset }} "-DCOMMONLIB_PREBUILT_DIR=$((Resolve-Path commonlib-bundle).Path -replace '\\','/')"
+          } else {
+            cmake --preset ${{ inputs.preset }}
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          if ("${{ inputs.target }}") { cmake --build "${{ inputs.build-dir }}" --target "${{ inputs.target }}" }
+          else { cmake --build "${{ inputs.build-dir }}" }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # CommonLibSSE-NG was compiled from source in this run: keep it in the
+      # layout of a CommonLibSSE-NG prebuilt, with this compiler's version.
+      - name: Keep CommonLibSSE built from source
+        id: clibbundle
+        if: steps.clibcache.outputs.cache-hit != 'true' && steps.clibdl.outputs.ready != 'true'
+        shell: pwsh
+        run: |
+          $lib = Get-ChildItem build -Recurse -Filter CommonLibSSE.lib -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch "\.prebuilt" } | Select-Object -First 1
+          if (-not $lib) { Write-Host "CommonLibSSE was not built from source (a prebuilt was used): nothing to keep."; exit 0 }
+          # CommonLibSSE 17 and later: REX is in commonlib-shared, a second library with its own headers.
+          $shared = Get-ChildItem build -Recurse -Filter commonlib-shared.lib -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch "\.prebuilt" } | Select-Object -First 1
+          $rex = Get-ChildItem build -Recurse -Directory -Filter _commonlib_shared_include -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $shared -or -not $rex) { Write-Warning "commonlib-shared.lib or its REX headers were not found: nothing is kept."; exit 0 }
+          $stage = "commonlib-bundle"
+          New-Item -ItemType Directory -Force -Path "$stage/lib","$stage/extern/openvr" | Out-Null
+          Copy-Item $lib.FullName "$stage/lib/"
+          Copy-Item $shared.FullName "$stage/lib/"
+          Copy-Item lib/commonlibsse-ng/extern/openvr/lib/win64/openvr_api.lib "$stage/lib/"
+          Copy-Item -Recurse lib/commonlibsse-ng/include "$stage/include"
+          Copy-Item -Recurse "$($rex.FullName)/REX" "$stage/include/REX"
+          Copy-Item -Recurse lib/commonlibsse-ng/extern/openvr/headers "$stage/extern/openvr/headers"
+          $cl = (Get-Item (Get-Command cl.exe -ErrorAction Stop).Source).VersionInfo.FileVersion
+          $cl | Out-File "$stage/TOOLSET_VERSION.txt" -Encoding ascii -NoNewline
+          "msvc" | Out-File "$stage/TOOLCHAIN_ID.txt" -Encoding ascii -NoNewline
+          "ready=true" >> $env:GITHUB_OUTPUT
+          Write-Host "CommonLibSSE built from source is kept ($cl)."
+
+      - name: Save CommonLibSSE bundle to the cache
+        if: steps.clibcache.outputs.cache-hit != 'true' && (steps.clibbundle.outputs.ready == 'true' || steps.clibdl.outputs.ready == 'true')
+        uses: actions/cache/save@v6
+        with:
+          path: commonlib-bundle
+          key: ${{ steps.clib.outputs.key }}
+
+      - name: Upload CommonLibSSE bundle
+        if: inputs.keep-commonlib-bundle && hashFiles('commonlib-bundle/lib/CommonLibSSE.lib') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: commonlib-bundle
+          path: commonlib-bundle/
+          if-no-files-found: ignore
+
+      - name: Tests and other steps after the build
+        if: inputs.post-build != ''
+        shell: pwsh
+        env:
+          POST_BUILD_SCRIPT: ${{ inputs.post-build }}
+        run: |
+          $f = "$env:RUNNER_TEMP/post-build.ps1"
+          Set-Content -Path $f -Value $env:POST_BUILD_SCRIPT
+          & $f
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # The mod folder: its root is the game's Data folder (ready for MO2 and Vortex).
+      - name: Stage mod files
+        shell: pwsh
+        run: |
+          if (-not "${{ inputs.target }}" -and -not $env:STAGE_SCRIPT) { Write-Error "Give 'stage' or 'target'."; exit 1 }
+          if ($env:STAGE_SCRIPT) {
+            $f = "$env:RUNNER_TEMP/stage.ps1"
+            Set-Content -Path $f -Value $env:STAGE_SCRIPT
+            & $f
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } else {
+            New-Item -ItemType Directory -Force -Path package/SKSE/Plugins | Out-Null
+            Copy-Item "${{ inputs.build-dir }}/${{ inputs.target }}.dll" package/SKSE/Plugins/
+          }
+        env:
+          STAGE_SCRIPT: ${{ inputs.stage }}
+
+      - name: Upload mod
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          if-no-files-found: error
+
+      - name: Upload second artifact
+        if: inputs.artifact2-name != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact2-name }}
+          path: ${{ inputs.artifact2-path }}
+          if-no-files-found: error
+
+      - name: Upload debug symbols
+        if: inputs.pdb != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact-name }}-pdb
+          path: ${{ inputs.pdb }}
+          if-no-files-found: warn
